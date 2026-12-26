@@ -35,6 +35,9 @@ def main() -> int:
     args = ap.parse_args()
     raw = Path(args.raw)
     frames = sorted((raw / "frames").glob("*.png"))
+    crops = [p for p in frames if p.name.startswith("crop_")]
+    if crops:
+        frames = crops
     if not frames:
         raise SystemExit("no frames in " + str(raw / "frames"))
     out_csv = Path(args.out) if args.out else raw / "labels.csv"
@@ -106,8 +109,10 @@ def main() -> int:
 
     def on_click(e):
         f = Image.open(frames[state["i"]])
-        state["x"] = round(e.x / scale["sx"] / f.width * 1000)
-        state["y"] = round(e.y / scale["sy"] / f.height * 1000)
+        imgw = max(1, photo["img"].width())
+        imgh = max(1, photo["img"].height())
+        state["x"] = max(0, min(1000, round(e.x / imgw * 1000)))
+        state["y"] = max(0, min(1000, round(e.y / imgh * 1000)))
         state["action"] = "click"
         show()
 
