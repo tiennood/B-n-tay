@@ -1,0 +1,9 @@
+data/
+models/
+*.pt
+*.onnx
+*.png
+*.webm
+*.log
+__pycache__/
+.venv/
