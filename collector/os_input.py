@@ -2,7 +2,10 @@
 Roblox login + PerimeterX hold challenge. Coordinates are physical screen pixels.
 Steps are logged to JSON so the caller can attach labels.
 """
-import ctypes, ctypes.wintypes as wt, json, sys, time
+import ctypes
+import ctypes.wintypes as wt
+import json
+import time
 
 user32 = ctypes.windll.user32
 user32.SetProcessDPIAware()

@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import requests
+from net_pacing import Pacing, with_backoff
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/138.0.0.0 Safari/537.36"
 
@@ -65,8 +66,9 @@ def parse_accounts(path: str) -> list[tuple[str, str]]:
     return res
 
 
-def attempt(user: str, pw: str, port: int | None, out_dir: Path, timeout: float) -> dict:
+def attempt(user: str, pw: str, port: int | None, out_dir: Path, timeout: float, pacing: Pacing | None = None, max_attempts: int = 4) -> dict:
     proxy = f"http://127.0.0.1:{port}" if port else None
+    pace = pacing or Pacing()
     s = requests.Session()
     if proxy:
         s.proxies = {"http": proxy, "https": proxy}
@@ -75,13 +77,17 @@ def attempt(user: str, pw: str, port: int | None, out_dir: Path, timeout: float)
         "Origin": "https://www.roblox.com", "Referer": "https://www.roblox.com/",
     })
     t0 = time.time()
-    rec: dict = {"user": user, "port": port, "ts": t0, "steps": []}
+    rec: dict = {"user": user, "port": port, "ts": t0, "steps": [], "retries": 0}
     body = {"ctype": "username", "cvalue": user, "password": pw}
+    key = f"port:{port or 'direct'}"
+    rate_hits = {"n": 0}
     try:
-        r = s.post("https://auth.roblox.com/v2/login", json=body, timeout=timeout)
+        def post_login():
+            return s.post("https://auth.roblox.com/v2/login", json=body, timeout=timeout)
+        r = with_backoff(post_login, pace, key, max_attempts=max_attempts, on_rate_limit=lambda c: (rate_hits.__setitem__("n", rate_hits["n"] + 1)))
         rec["steps"].append({"s": "csrf", "status": r.status_code, "text": r.text[:120]})
         s.headers["X-CSRF-Token"] = r.headers.get("x-csrf-token", "")
-        r = s.post("https://auth.roblox.com/v2/login", json=body, timeout=timeout)
+        r = with_backoff(post_login, pace, key, max_attempts=max_attempts, on_rate_limit=lambda c: (rate_hits.__setitem__("n", rate_hits["n"] + 1)))
         rec["steps"].append({"s": "login1", "status": r.status_code, "challenge": r.headers.get("rblx-challenge-type"), "text": r.text[:160]})
         if r.status_code == 200:
             ck = s.cookies.get(".ROBLOSECURITY")
@@ -142,6 +148,9 @@ def main() -> int:
     ap.add_argument("--out", default="data/api_samples")
     ap.add_argument("--timeout", type=float, default=25.0)
     ap.add_argument("--delay", type=float, default=1.0)
+    ap.add_argument("--min-gap", type=float, default=1.6, help="min seconds between requests on one exit")
+    ap.add_argument("--max-backoff", type=float, default=45.0)
+    ap.add_argument("--max-attempts", type=int, default=4)
     args = ap.parse_args()
     accounts = parse_accounts(args.accounts)
     ports = parse_ports(args.ports)
@@ -149,6 +158,7 @@ def main() -> int:
         print("no accounts")
         return 1
     out = Path(args.out)
+    pace = Pacing(min_gap=args.min_gap, max_backoff=args.max_backoff, seed=7)
     jobs = []
     for rnd in range(args.rounds):
         for i, (u, p) in enumerate(accounts):
@@ -156,12 +166,12 @@ def main() -> int:
                 if (i + j + rnd) % 2 == 0:  # spread across accounts/ports
                     jobs.append((u, p, port))
     random.shuffle(jobs)
-    print(f"jobs={len(jobs)} accounts={len(accounts)} ports={len(ports)} out={out}", flush=True)
+    print(f"jobs={len(jobs)} accounts={len(accounts)} ports={len(ports)} out={out} min_gap={args.min_gap}", flush=True)
     ok = err = 0
     with ThreadPoolExecutor(args.workers) as ex:
         futs = []
         for u, p, port in jobs:
-            futs.append(ex.submit(attempt, u, p, port, out, args.timeout))
+            futs.append(ex.submit(attempt, u, p, port, out, args.timeout, pace, args.max_attempts))
             time.sleep(args.delay / max(1, args.workers))
         for f in futs:
             try:
