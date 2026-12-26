@@ -127,6 +127,21 @@ async def collect(args: argparse.Namespace) -> int:
             except Exception as e:
                 events.write(json.dumps({"kind": "screenshot_err", "err": str(e)[:120]}) + "\n")
             probe = await page.evaluate(PROBE_JS)
+            # crop the captcha widget for a compact dataset image
+            if probe.get("px"):
+                try:
+                    from PIL import Image
+
+                    pxb = probe["px"]
+                    x0 = max(0, int(pxb["x"]) - 20)
+                    y0 = max(0, int(pxb["y"]) - 90)
+                    x1 = int(pxb["x"] + pxb["w"]) + 20
+                    y1 = int(pxb["y"] + pxb["h"]) + 40
+                    im = Image.open(shot)
+                    im.crop((x0, y0, min(im.width, x1), min(im.height, y1))).save(frames_dir / f"crop_{shot.stem}.png")
+                    probe["crop"] = f"crop_{shot.stem}.png"
+                except Exception as e:
+                    events.write(json.dumps({"kind": "crop_err", "err": str(e)[:120]}) + "\n")
             frames = []
             for f in page.frames:
                 try:
